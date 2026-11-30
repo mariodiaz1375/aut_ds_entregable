@@ -1,5 +1,5 @@
 """
-Storage: GUARDA las filas limpias en un archivo CSV dentro de data/.
+Modulo encargado de persistir las filas procesadas en formato CSV.
 """
 import csv
 import logging

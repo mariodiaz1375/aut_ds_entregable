@@ -1,9 +1,9 @@
-"""Verificacion del entorno (Checkpoint 1).
+"""Diagnostico inicial del entorno de ejecucion.
 
-Imprime la version de Python, confirma si se ejecuta dentro de un contenedor
-y comprueba que las variables de entorno esperadas esten accesibles.
+Muestra la version de Python, detecta si el proceso corre dentro de Docker
+y verifica si las variables requeridas estan disponibles.
 
-Uso (desde la raiz del proyecto, dentro del contenedor):
+Para ejecutarlo desde la raiz del proyecto en el contenedor:
     python src/check_env.py
 """
 from __future__ import annotations
@@ -30,12 +30,12 @@ PLACEHOLDERS = {"tu_api_key_aqui", "tu_url_aqui"}
 
 
 def running_in_container() -> bool:
-    """Docker crea el archivo /.dockerenv dentro de cada contenedor."""
+    """Informa si Docker dejo disponible la marca /.dockerenv."""
     return Path("/.dockerenv").exists()
 
 
 def describe(name: str, value: str | None) -> tuple[str, str]:
-    """Devuelve (estado, detalle) sin exponer valores secretos."""
+    """Construye un estado y un detalle sin revelar datos confidenciales."""
     if not value:
         return "FALTA", "no esta definida"
     if value in PLACEHOLDERS:

@@ -1,7 +1,9 @@
 """
-Parser: TRANSFORMA los datos crudos de la API en filas limpias.
-Está separado de la descarga a propósito: si mañana cambia la API,
-solo tocamos este archivo (y viceversa).
+Modulo de normalizacion de respuestas recibidas desde la API.
+
+Convierte los registros originales en filas listas para analizar y exportar.
+Mantener esta transformacion separada permite adaptar la estructura de datos
+sin mezclar esos cambios con la logica de descarga.
 """
 from datetime import datetime
 
@@ -9,7 +11,7 @@ UMBRAL_STOCK_BAJO = 10  # menos de 10 unidades = alerta de reposición
 
 
 def limpiar_productos(productos_crudos: list[dict]) -> list[dict]:
-    """Se queda solo con las columnas que le sirven al equipo comercial."""
+    """Selecciona y calcula los campos comerciales necesarios."""
     fecha = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     filas = []
 

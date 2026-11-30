@@ -11,10 +11,11 @@ CODIGOS_TRANSITORIOS = {429, 500, 502, 503, 504}
 
 class DataCollector:
     """
-    Gestiona la conexión con la API de productos (DummyJSON).
+    Administra las solicitudes a la API DummyJSON.
 
-    Se usa con "async with", que abre la conexión al entrar
-    y la cierra sola al salir (aunque haya errores):
+    Implementa el protocolo "async with": crea una sesion HTTP al iniciar
+    el bloque y la libera automaticamente al terminar, incluso si aparece
+    una excepcion:
 
         async with DataCollector(base_url="https://dummyjson.com") as collector:
             productos = await collector.obtener_categoria("laptops")
@@ -39,9 +40,11 @@ class DataCollector:
 
     async def obtener_categoria(self, categoria: str) -> list[dict]:
         """
-        Descarga todos los productos de UNA categoría.
-        Si algo falla, lo registra en el log y devuelve una lista vacía:
-        el programa NUNCA se corta por un error de red.
+        Recupera los productos asociados a una categoria.
+
+        Los fallos temporales pueden desencadenar nuevos intentos. Si la
+        consulta termina fallando, se registra y se devuelve una lista vacia
+        para que el resto del programa pueda continuar.
         """
         url = f"/products/category/{categoria}"
         parametros = {"limit": 0}  # limit=0 -> DummyJSON devuelve todos los productos

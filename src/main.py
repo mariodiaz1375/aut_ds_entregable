@@ -1,14 +1,11 @@
 """
-Script principal de ingesta — TiendaNube Retail (caso de práctica)
+Punto de entrada del proceso de ingesta para TiendaNube Retail.
 
-Qué hace:
-  1. Lee la configuración del archivo .env
-  2. Descarga los productos de varias categorías, primero UNA POR UNA
-     (secuencial) y después TODAS JUNTAS (en paralelo con asyncio.gather)
-  3. Compara los tiempos de las dos formas
-  4. Limpia los datos y los guarda en data/productos.csv
+El flujo toma los ajustes de .env, consulta una lista de categorías,
+compara una descarga consecutiva contra otra simultánea y transforma
+la respuesta antes de crear data/productos.csv.
 
-Cómo se ejecuta (desde la carpeta del proyecto):
+Ejecutarlo desde la raíz del proyecto:
     python src/main.py
 """
 import asyncio
@@ -29,7 +26,7 @@ logger = logging.getLogger("main")
 
 
 def cargar_config() -> dict:
-    """Lee las variables del archivo .env (nunca escribimos claves en el código)."""
+    """Carga los ajustes necesarios desde las variables de entorno."""
     load_dotenv(RAIZ / ".env")
     return {
         "base_url": os.getenv("API_BASE_URL", "https://dummyjson.com"),
@@ -42,7 +39,7 @@ def cargar_config() -> dict:
 
 
 async def descargar_secuencial(collector: DataCollector, categorias: list[str]) -> list[list[dict]]:
-    """Forma LENTA: espera a que termine cada categoría antes de pedir la siguiente."""
+    """Obtiene una categoría tras otra y devuelve cada respuesta en orden."""
     resultados = []
     for categoria in categorias:
         resultados.append(await collector.obtener_categoria(categoria))
@@ -50,7 +47,7 @@ async def descargar_secuencial(collector: DataCollector, categorias: list[str]) 
 
 
 async def descargar_en_paralelo(collector: DataCollector, categorias: list[str]) -> list[list[dict]]:
-    """Forma RÁPIDA: lanza todos los pedidos a la vez y espera a que vuelvan todos."""
+    """Inicia todas las consultas juntas y espera el conjunto completo."""
     tareas = [collector.obtener_categoria(categoria) for categoria in categorias]
     return await asyncio.gather(*tareas)
 

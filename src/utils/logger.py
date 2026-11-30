@@ -8,7 +8,7 @@ FORMATO_FECHA = "%Y-%m-%d %H:%M:%S"
 
 
 def configurar_logging(carpeta_logs: Path, nivel: str = "INFO") -> None:
-    """Se llama UNA sola vez, al arrancar el programa (en main.py)."""
+    """Prepara los registros de una sola vez durante el inicio del programa."""
     carpeta_logs.mkdir(exist_ok=True)
 
     logging.basicConfig(
