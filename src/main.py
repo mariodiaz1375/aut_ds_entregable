@@ -16,7 +16,6 @@ import logging
 import os
 import time
 from pathlib import Path
-
 from dotenv import load_dotenv
 
 from ingestion.client import DataCollector
@@ -24,7 +23,6 @@ from ingestion.parser import limpiar_productos
 from ingestion.storage import guardar_csv
 from utils.logger import configurar_logging
 
-# Carpeta raíz del proyecto (rutas RELATIVAS: funciona en cualquier compu)
 RAIZ = Path(__file__).resolve().parent.parent
 
 logger = logging.getLogger("main")
@@ -56,6 +54,12 @@ async def descargar_en_paralelo(collector: DataCollector, categorias: list[str])
     tareas = [collector.obtener_categoria(categoria) for categoria in categorias]
     return await asyncio.gather(*tareas)
 
+#funcion para medir el tiempo de descarga de las categorias
+async def medir(descargar):
+    inicio = time.perf_counter()
+    resultado = await descargar()
+    return resultado, time.perf_counter() - inicio
+
 
 async def main() -> None:
     config = cargar_config()
@@ -63,21 +67,20 @@ async def main() -> None:
     categorias = [c.strip() for c in config["categorias"] if c.strip()]
     logger.info(f"Inicio de la ingesta. Categorías: {categorias}")
 
+    # 1) Descargar productos de todas las categorías, primero secuencial y después en paralelo
     async with DataCollector(
         base_url=config["base_url"],
         timeout=config["timeout"],
         max_reintentos=config["max_reintentos"],
         delay_ms=config["delay_ms"],
     ) as collector:
-        # 1) Secuencial (solo para comparar)
-        inicio = time.perf_counter()
-        await descargar_secuencial(collector, categorias)
-        tiempo_secuencial = time.perf_counter() - inicio
+        _, tiempo_secuencial = await medir(
+            lambda: descargar_secuencial(collector, categorias)
+        )
 
-        # 2) En paralelo (la que usamos de verdad)
-        inicio = time.perf_counter()
-        resultados = await descargar_en_paralelo(collector, categorias)
-        tiempo_paralelo = time.perf_counter() - inicio
+        resultados, tiempo_paralelo = await medir(
+            lambda: descargar_en_paralelo(collector, categorias)
+        )
 
     # Comparamos tiempos solo si se descargó algo: si todo falló, la comparación no dice nada
     if any(resultados):
