@@ -1,6 +1,4 @@
-"""
-Modulo encargado de persistir las filas procesadas en formato CSV.
-"""
+
 import csv
 import logging
 from pathlib import Path
