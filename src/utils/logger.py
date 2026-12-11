@@ -1,8 +1,7 @@
 import logging
 from pathlib import Path
-
-# Formato de cada línea del log. Ejemplo de salida:
-# 2026-11-16 14:30:05 | INFO    | ingestion.client | Descargando 'laptops'...
+# Ejemplo de salida:
+# 2026-11-16 14:30:05 | INFO    | ingestion.client | Descargando 'jewelery' (intento 1/3)
 FORMATO = "%(asctime)s | %(levelname)-7s | %(name)s | %(message)s"
 FORMATO_FECHA = "%Y-%m-%d %H:%M:%S"
 
