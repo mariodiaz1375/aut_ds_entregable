@@ -1,99 +1,143 @@
-"""
-Punto de entrada del proceso de ingesta para TiendaNube Retail.
 
-El flujo toma los ajustes de .env, consulta una lista de categorías,
-compara una descarga consecutiva contra otra simultánea y transforma
-la respuesta antes de crear data/productos.csv.
+"""Coordina la descarga, comparación y exportación de productos."""
 
-Ejecutarlo desde la raíz del proyecto:
-    python src/main.py
-"""
 import asyncio
 import logging
 import os
 import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeVar
+
 from dotenv import load_dotenv
 
-from ingestion.client import DataCollector
+from ingestion.client import FakeStoreCollector
 from ingestion.parser import limpiar_productos
 from ingestion.storage import guardar_csv
 from utils.logger import configurar_logging
 
-RAIZ = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_API_URL = "https://fakestoreapi.com"
+DEFAULT_CATEGORIES = ("electronics", "jewelery", "men's clothing", "women's clothing")
 
 logger = logging.getLogger("main")
+Result = TypeVar("Result")
 
 
-def cargar_config() -> dict:
-    """Carga los ajustes necesarios desde las variables de entorno."""
-    load_dotenv(RAIZ / ".env")
-    return {
-        "base_url": os.getenv("API_BASE_URL", "https://dummyjson.com"),
-        "categorias": os.getenv("CATEGORIAS", "smartphones,laptops").split(","),
-        "timeout": float(os.getenv("TIMEOUT_SEGUNDOS", "10")),
-        "max_reintentos": int(os.getenv("MAX_REINTENTOS", "3")),
-        "delay_ms": int(os.getenv("DELAY_MS", "0")),
-        "nivel_log": os.getenv("LOG_LEVEL", "INFO"),
-    }
+@dataclass(frozen=True)
+class IngestionConfig:
+    """Opciones necesarias para consultar Fake Store API."""
+
+    api_url: str
+    categories: tuple[str, ...]
+    timeout_seconds: float
+    max_retries: int
+    log_level: str
 
 
-async def descargar_secuencial(collector: DataCollector, categorias: list[str]) -> list[list[dict]]:
-    """Obtiene una categoría tras otra y devuelve cada respuesta en orden."""
-    resultados = []
-    for categoria in categorias:
-        resultados.append(await collector.obtener_categoria(categoria))
-    return resultados
+def load_config() -> IngestionConfig:
+    """Carga `.env` y usa Fake Store API como configuración predeterminada."""
+    load_dotenv(PROJECT_ROOT / ".env")
+
+    raw_categories = os.getenv("CATEGORIAS", ",".join(DEFAULT_CATEGORIES))
+    categories = tuple(category.strip() for category in raw_categories.split(",") if category.strip())
+    if not categories:
+        raise ValueError("CATEGORIAS debe contener al menos una categoría")
+
+    return IngestionConfig(
+        api_url=os.getenv("API_BASE_URL", DEFAULT_API_URL).strip() or DEFAULT_API_URL,
+        categories=categories,
+        timeout_seconds=float(os.getenv("TIMEOUT_SEGUNDOS", "10")),
+        max_retries=int(os.getenv("MAX_REINTENTOS", "3")),
+        log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
+    )
 
 
-async def descargar_en_paralelo(collector: DataCollector, categorias: list[str]) -> list[list[dict]]:
-    """Inicia todas las consultas juntas y espera el conjunto completo."""
-    tareas = [collector.obtener_categoria(categoria) for categoria in categorias]
-    return await asyncio.gather(*tareas)
+async def download_sequentially(
+    collector: FakeStoreCollector,
+    categories: tuple[str, ...],
+) -> list[list[dict]]:
+    """Solicita cada categoría después de completar la anterior."""
+    products_by_category = []
+    for category in categories:
+        products_by_category.append(await collector.obtener_categoria(category))
+    return products_by_category
 
-#funcion para medir el tiempo de descarga de las categorias
-async def medir(descargar):
-    inicio = time.perf_counter()
-    resultado = await descargar()
-    return resultado, time.perf_counter() - inicio
+
+async def download_concurrently(
+    collector: FakeStoreCollector,
+    categories: tuple[str, ...],
+) -> list[list[dict]]:
+    """Solicita todas las categorías a la vez y conserva su orden."""
+    requests = [collector.obtener_categoria(category) for category in categories]
+    return await asyncio.gather(*requests)
+
+
+async def measure(operation: Callable[[], Awaitable[Result]]) -> tuple[Result, float]:
+    """Devuelve el resultado de una operación y su duración."""
+    started_at = time.perf_counter()
+    result = await operation()
+    return result, time.perf_counter() - started_at
+
+
+def log_comparison(
+    sequential_seconds: float,
+    concurrent_seconds: float,
+    products_by_category: list[list[dict]],
+) -> None:
+    """Registra los tiempos solo si la API devolvió datos comparables."""
+    if not any(products_by_category):
+        logger.warning("No se descargaron productos; se omite la comparación de tiempos")
+        return
+
+    logger.info(
+        "Secuencial: %.2fs | concurrente: %.2fs",
+        sequential_seconds,
+        concurrent_seconds,
+    )
+    if concurrent_seconds == 0:
+        logger.info("La duración concurrente fue demasiado corta para calcular la relación de velocidad")
+    elif sequential_seconds >= concurrent_seconds:
+        logger.info("La descarga concurrente fue %.1fx más rápida", sequential_seconds / concurrent_seconds)
+    else:
+        logger.info("La descarga concurrente fue %.1fx más lenta", concurrent_seconds / sequential_seconds)
 
 
 async def main() -> None:
-    config = cargar_config()
-    configurar_logging(RAIZ / "logs", config["nivel_log"])
-    categorias = [c.strip() for c in config["categorias"] if c.strip()]
-    logger.info(f"Inicio de la ingesta. Categorías: {categorias}")
+    """Ejecuta ambas estrategias y guarda en CSV el resultado concurrente."""
+    config = load_config()
+    configurar_logging(PROJECT_ROOT / "logs", config.log_level)
+    logger.info("Iniciando la ingesta para las categorías: %s", config.categories)
 
-    # 1) Descargar productos de todas las categorías, primero secuencial y después en paralelo
-    async with DataCollector(
-        base_url=config["base_url"],
-        timeout=config["timeout"],
-        max_reintentos=config["max_reintentos"],
-        delay_ms=config["delay_ms"],
+    async with FakeStoreCollector(
+        base_url=config.api_url,
+        timeout=config.timeout_seconds,
+        max_reintentos=config.max_retries,
     ) as collector:
-        _, tiempo_secuencial = await medir(
-            lambda: descargar_secuencial(collector, categorias)
+        _, sequential_seconds = await measure(
+            lambda: download_sequentially(collector, config.categories)
+        )
+        products_by_category, concurrent_seconds = await measure(
+            lambda: download_concurrently(collector, config.categories)
         )
 
-        resultados, tiempo_paralelo = await medir(
-            lambda: descargar_en_paralelo(collector, categorias)
-        )
+    log_comparison(sequential_seconds, concurrent_seconds, products_by_category)
 
-    # Comparamos tiempos solo si se descargó algo: si todo falló, la comparación no dice nada
-    if any(resultados):
-        logger.info(f"Tiempo secuencial: {tiempo_secuencial:.2f}s | en paralelo: {tiempo_paralelo:.2f}s")
-        logger.info(f"La versión en paralelo fue {tiempo_secuencial / tiempo_paralelo:.1f} veces más rápida")
-    else:
-        logger.warning("No se descargó ninguna categoría: no tiene sentido comparar tiempos")
+    rows = [
+        row
+        for products in products_by_category
+        for row in limpiar_productos(products)
+    ]
+    guardar_csv(rows, PROJECT_ROOT / "data" / "productos.csv")
 
-    # 3) Limpiar y guardar
-    filas = []
-    for productos in resultados:
-        filas.extend(limpiar_productos(productos))
-    guardar_csv(filas, RAIZ / "data" / "productos.csv")
-
-    con_datos = sum(1 for productos in resultados if productos)
-    logger.info(f"Fin de la ingesta: {con_datos}/{len(categorias)} categorías OK, {len(filas)} productos")
+    completed_categories = sum(bool(products) for products in products_by_category)
+    logger.info(
+        "Ingesta finalizada: %d/%d categorías, %d productos",
+        completed_categories,
+        len(config.categories),
+        len(rows),
+    )
 
 
 if __name__ == "__main__":
