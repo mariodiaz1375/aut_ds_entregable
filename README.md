@@ -1,33 +1,32 @@
 # TiendaNube Retail: Ingesta de productos
 
-Aplicacion practica que descarga productos de la API publica DummyJSON, compara dos formas de realizarlas consultas y guarda los resultados procesados en un archivo CSV.
+Aplicacion practica que descarga productos de Fake Store API, compara consultas secuenciales y concurrentes, y guarda los datos normalizados en un archivo CSV.
 
 ## Que hace el programa
 
 La ingesta sigue este flujo:
 
-1. Carga la configuracion desde el archivo `.env`.
+1. Carga la configuracion desde `.env`, con valores predeterminados para Fake Store API.
 2. Configura los registros en la terminal y en `logs/ingesta.log`.
 3. Abre una sesion HTTP reutilizable con `httpx`.
 4. Descarga las categorias una por una y mide el tiempo.
-5. Descarga todas las categorias en paralelo con `asyncio.gather()` y mide el tiempo.
-6. Compara ambas estrategias.
-7. Convierte los datos recibidos a filas comerciales.
-8. Guarda el resultado en `data/productos.csv`.
+5. Vuelve a descargar las categorias concurrentemente con `asyncio.gather()` y mide el tiempo.
+6. Compara las duraciones cuando se recibieron productos.
+7. Normaliza los resultados de la descarga concurrente.
+8. Guarda las filas en `data/productos.csv`.
 
-La descarga secuencial es mas facil de seguir y sirve como referencia. La descarga en paralelo aprovecha las operaciones asincronicas y normalmente requiere menos tiempo.
+La comparacion realiza dos consultas por categoria: primero secuencialmente y luego de forma concurrente. El CSV se genera con los resultados de la segunda descarga.
 
 ## Requisitos
 
 - Python 3.11 o Docker con VS Code Dev Containers.
-- Conexion a Internet para consultar `https://dummyjson.com`.
+- Conexion a Internet para consultar `https://fakestoreapi.com`.
 
 Dependencias principales:
 
 - `httpx`: solicitudes HTTP asincronicas.
 - `python-dotenv`: carga de variables desde `.env`.
-- `PyYAML`: procesamiento de configuracion YAML.
-- `ipykernel`: soporte para notebooks.
+- `PyYAML` e `ipykernel`: dependencias auxiliares incluidas en el entorno.
 
 ## Estructura del proyecto
 
@@ -68,14 +67,13 @@ Variables disponibles:
 
 | Variable | Ejemplo | Funcion |
 |---|---|---|
-| `API_BASE_URL` | `https://dummyjson.com` | URL base de la API |
-| `CATEGORIAS` | `smartphones,laptops,tablets` | Categorias separadas por comas |
+| `API_BASE_URL` | `https://fakestoreapi.com` | URL base de Fake Store API |
+| `CATEGORIAS` | `electronics,jewelery` | Categorias separadas por comas |
 | `TIMEOUT_SEGUNDOS` | `10` | Tiempo máximo de espera de cada solicitud |
 | `MAX_REINTENTOS` | `3` | Cantidad máxima de intentos |
-| `DELAY_MS` | `1000` | Demora simulada que agrega la API a la respuesta |
 | `LOG_LEVEL` | `INFO` | Nivel de registro: DEBUG, INFO, WARNING o ERROR |
 
-La configuracion tambien puede omitirse porque el programa contiene valores predeterminados. Por ejemplo, si no se define `CATEGORIAS`, usa `smartphones,laptops`.
+Si no se define `CATEGORIAS`, el programa usa `electronics`, `jewelery`, `men's clothing` y `women's clothing`. Los nombres deben coincidir con los de Fake Store API; se separan por comas y las categorias con espacios se codifican al construir la URL. `DELAY_MS` ya no se utiliza.
 
 ## Instalacion
 
@@ -103,7 +101,7 @@ cp .env.example .env
 python src/check_env.py
 ```
 
-Este comando muestra la version de Python, confirma si se ejecuta dentro de Docker y verifica las variables requeridas. No imprime valores secretos.
+Este comando muestra la version de Python, confirma si se ejecuta dentro de Docker y revisa variables de integraciones externas (`OPENAI_API_KEY`, `MLFLOW_TRACKING_URI` y `DATABASE_URL`). No imprime valores secretos. Estas variables no son necesarias para ejecutar la ingesta de Fake Store API; el diagnóstico puede terminar con código de error si no están configuradas.
 
 ### Ejecutar la ingesta
 
@@ -116,34 +114,33 @@ Durante la ejecucion se muestra en la terminal:
 - las categorias seleccionadas;
 - la apertura y cierre de la sesion HTTP;
 - los resultados de cada solicitud;
-- el tiempo secuencial;
-- el tiempo paralelo;
+- los tiempos secuencial y concurrente;
 - la cantidad de categorias y productos procesados.
 
 ## Como funciona la descarga
 
 ### Secuencial
 
-`descargar_secuencial()` solicita una categoria, espera su respuesta y recien despues pide la siguiente:
+`download_sequentially()` solicita una categoria, espera su respuesta y despues pide la siguiente:
 
 ```python
-for categoria in categorias:
-    await collector.obtener_categoria(categoria)
+for category in categories:
+    await collector.obtener_categoria(category)
 ```
 
 ### En paralelo
 
-`descargar_en_paralelo()` crea una tarea por categoria y ejecuta todas simultaneamente con `asyncio.gather()`:
+`download_concurrently()` inicia una solicitud por categoria y espera todas con `asyncio.gather()`:
 
 ```python
-resultados = await asyncio.gather(*tareas)
+products_by_category = await asyncio.gather(*requests)
 ```
 
 Las mediciones usan `time.perf_counter()`, que resulta apropiada para comparar duraciones de operaciones cortas.
 
 ### Sesion HTTP
 
-`DataCollector` implementa `async with`. Al entrar al bloque:
+`FakeStoreCollector` implementa `async with`. Al entrar al bloque:
 
 - se crea un `httpx.AsyncClient`;
 - se reutiliza la sesion durante ambas mediciones;
@@ -153,7 +150,7 @@ Esto evita abrir un cliente nuevo para cada solicitud y evita intentar usar una 
 
 ## Reintentos y errores
 
-Antes de aceptar un resultado, `obtener_categoria()` valida la respuesta HTTP.
+`obtener_categoria()` consulta `/products/category/{categoria}` y espera que el cuerpo JSON sea una lista de productos. Antes de aceptar los datos, valida la respuesta HTTP y el formato de esa lista.
 
 El codigo reintenta automaticamente ante:
 
@@ -161,7 +158,7 @@ El codigo reintenta automaticamente ante:
 - errores de transporte;
 - respuestas HTTP temporales: `429`, `500`, `502`, `503` y `504`.
 
-Los errores permanentes no se reintentan. Si una categoria falla despues de todos los intentos, se conserva como una lista vacia y el programa continúa con las demas.
+Los errores permanentes, el JSON invalido y las respuestas con formato inesperado no se reintentan. Si una categoria falla despues de los intentos configurados, se conserva como una lista vacia y el programa continua con las demas.
 
 ## Datos generados
 
@@ -180,14 +177,11 @@ Las columnas del CSV son:
 | `id` | Identificador del producto |
 | `producto` | Nombre del producto |
 | `categoria` | Categoria original |
-| `marca` | Marca; usa `Sin marca` si falta |
-| `precio` | Precio original |
-| `descuento_pct` | Porcentaje de descuento |
-| `precio_final` | Precio con descuento aplicado |
-| `stock` | Cantidad disponible |
-| `alerta_stock_bajo` | `true` si el stock es menor que 10 |
-| `rating` | Calificacion del producto |
-| `fecha_descarga` | Fecha y hora de la transformacion |
+| `precio` | Precio informado por Fake Store API |
+| `rating` | Calificacion numerica (`rating.rate`) |
+| `fecha_descarga` | Fecha y hora local de la normalizacion |
+
+Fake Store API no proporciona marca, descuento ni stock, por lo que esas columnas no se generan. El cliente recibe `id`, `title`, `price`, `category` y `rating`; el parser transforma `title` en `producto` y extrae `rating.rate`.
 
 ## Registros
 
@@ -230,9 +224,9 @@ Este comando verifica que los archivos Python puedan analizarse sin errores de s
 
 ## Problemas frecuentes
 
-### `RuntimeError: Cannot send a request, as the client has been closed`
+### Error por usar la sesion HTTP fuera de `async with`
 
-Indica que se intento usar `AsyncClient` despues de haber salido de `async with`. La descarga secuencial y la paralela deben ejecutarse dentro del mismo bloque que mantiene abierta la sesion.
+El cliente HTTP solo permanece abierto dentro del bloque `async with FakeStoreCollector(...)`. Ejecuta ambas estrategias de descarga dentro de ese bloque.
 
 ### No se genera `data/productos.csv`
 
@@ -240,4 +234,4 @@ Puede ocurrir si todas las solicitudes fallaron o si no se obtuvo ninguna fila. 
 
 ### Error de timeout
 
-Aumenta `TIMEOUT_SEGUNDOS` en `.env` o reduce `DELAY_MS` para disminuir la demora simulada de la API.
+Aumenta `TIMEOUT_SEGUNDOS` en `.env` si la API tarda mas de lo esperado. Fake Store API no ofrece el parametro de demora artificial `DELAY_MS`.
